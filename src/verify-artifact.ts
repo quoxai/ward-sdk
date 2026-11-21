@@ -7,13 +7,15 @@
  *
  * Rule order (vectors/trust/README.md "Rule order"):
  *  1. alg must be Ed25519, else UNSUPPORTED_ALG.
- *  2. No key set: embedded key gives at most INTEGRITY_ONLY; none is UNKNOWN_KEY.
- *  3. Key set signature by a pinned root, seq not below last seen.
- *  4. Resolve key_id (UNKNOWN_KEY, KEY_ID_MISMATCH); try each re-deriving candidate.
- *  5. Purpose (KEY_PURPOSE). 6. Embedded key equality (EMBEDDED_KEY_MISMATCH).
- *  7. Signature (SIGNATURE_INVALID). 8. Time proof (bad proof ignored, TIME_PROOF_INVALID warning).
- *  9. Revocation (KEY_REVOKED unless a proof predates revoked_at: note SIGNED_BEFORE_REVOCATION).
- * 10. Window (KEY_OUTSIDE_WINDOW); retired without proof warns TIME_UNCORROBORATED.
+ *  2. Claimed time in the strict time profile, else ARTIFACT_INVALID.
+ *  3. No key set: embedded key gives at most INTEGRITY_ONLY; none is UNKNOWN_KEY.
+ *  4. Key set structure (KEYSET_INVALID), signature by a pinned root, seq not below last seen.
+ *  5. Resolve key_id (UNKNOWN_KEY, KEY_ID_MISMATCH); try each re-deriving candidate.
+ *  6. Purpose (KEY_PURPOSE). 7. Embedded key equality (EMBEDDED_KEY_MISMATCH).
+ *  8. Signature (SIGNATURE_INVALID). 9. Time proof (bad proof ignored, TIME_PROOF_INVALID warning).
+ * 10. Revocation (KEY_REVOKED unless a proof predates revoked_at: note SIGNED_BEFORE_REVOCATION).
+ * 11. Window (KEY_OUTSIDE_WINDOW); retired without proof warns TIME_UNCORROBORATED.
+ * Times are compared at full precision (bigint nanoseconds).
  */
 
 import { createHash, sign as edSign, type KeyObject } from 'node:crypto';
@@ -43,6 +45,7 @@ export type TrustResultCode =
   | 'KEY_ID_MISMATCH'
   | 'SIGNATURE_INVALID'
   | 'UNSUPPORTED_ALG'
+  | 'ARTIFACT_INVALID'
   | 'KEYSET_INVALID'
   | 'KEYSET_SIGNATURE_INVALID'
   | 'KEYSET_ROLLBACK'
@@ -82,7 +85,7 @@ export interface ArtifactSignature {
   /** base64url Ed25519 signature. */
   sig: string;
   signedBytes: Uint8Array;
-  /** The time the artifact claims (RFC 3339 UTC). Never trusted for revocation. */
+  /** The time the artifact claims (strict RFC 3339 UTC profile, else ARTIFACT_INVALID). Never trusted for revocation. */
   claimedTime: string;
   /** base64url raw public key carried inside the artifact, if any. */
   embeddedPublicKey?: string;
@@ -104,8 +107,8 @@ const res = (result: TrustResultCode, extra: Partial<TrustResult> = {}): TrustRe
   ...extra,
 });
 
-/** Verify a time proof; returns the corroborated time (epoch ms) or null. */
-function checkTimeProof(proof: unknown, signedBytes: Uint8Array, tsas: PinnedKey[]): number | null {
+/** Verify a time proof; returns the corroborated time (epoch ns) or null. */
+function checkTimeProof(proof: unknown, signedBytes: Uint8Array, tsas: PinnedKey[]): bigint | null {
   if (typeof proof !== 'object' || proof === null) return null;
   const p = proof as Partial<TimeProof>;
   if (p.type !== 'test-time-statement-v0' || !p.statement || typeof p.statement !== 'object') return null;
@@ -142,7 +145,7 @@ function evaluateCandidate(
 
   const warnings: TrustWarning[] = [];
   const notes: TrustNote[] = [];
-  let proven: number | null = null;
+  let proven: bigint | null = null;
   if (a.timeProof !== undefined && a.timeProof !== null) {
     proven = checkTimeProof(a.timeProof, a.signedBytes, tsas);
     if (proven === null) warnings.push('TIME_PROOF_INVALID');
@@ -169,6 +172,9 @@ function evaluateCandidate(
 /** Apply the draft section 4 rules to one artifact signature. Never throws. */
 export function verifyArtifact(a: ArtifactSignature, ctx: TrustContext): TrustResult {
   if (a.alg !== 'Ed25519') return res('UNSUPPORTED_ALG', { detail: `alg ${a.alg}` });
+  if (parseUtcTime(a.claimedTime) === null) {
+    return res('ARTIFACT_INVALID', { detail: `claimed time ${JSON.stringify(a.claimedTime)} is not strict RFC 3339 UTC` });
+  }
 
   if (ctx.keyset === null || ctx.keyset === undefined) {
     if (a.embeddedPublicKey === undefined) return res('UNKNOWN_KEY', { detail: 'no key set and no embedded key' });

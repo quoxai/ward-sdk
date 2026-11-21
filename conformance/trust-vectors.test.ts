@@ -39,6 +39,19 @@ function untag(v: Any): Any {
     const ks = Object.keys(v);
     if (ks.length === 1 && ks[0] === '$f64') return Buffer.from(v.$f64, 'hex').readDoubleBE(0);
     if (ks.length === 1 && ks[0] === '$utf16') return String.fromCharCode(...(v.$utf16 as number[]));
+    if (ks.length === 1 && ks[0] === '$nest') {
+      // {"$nest": {depth, container: "array" | "object", leaf}}: leaf wrapped in depth containers
+      let x: Any = untag(v.$nest.leaf);
+      for (let d = 0; d < v.$nest.depth; d++) {
+        if (v.$nest.container === 'array') x = [x];
+        else {
+          const o: Any = Object.create(null);
+          o.a = x;
+          x = o;
+        }
+      }
+      return x;
+    }
     const o: Any = Object.create(null);
     for (const k of ks) o[k] = untag(v[k]);
     return o;

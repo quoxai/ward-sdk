@@ -22,7 +22,8 @@ export type JcsErrorCode =
   | 'LONE_SURROGATE'
   | 'NON_NFC'
   | 'UNSUPPORTED_VALUE'
-  | 'PARSE_ERROR';
+  | 'PARSE_ERROR'
+  | 'DEPTH_EXCEEDED';
 
 /** Thrown for any input the profile refuses; `code` is the shared vector code. */
 export class JcsError extends Error {
@@ -33,6 +34,17 @@ export class JcsError extends Error {
     this.code = code;
   }
 }
+
+/**
+ * Maximum JSON nesting depth for parse and canonicalise (draft Addendum 2
+ * rule 3). Depth counts enclosing arrays and objects, the container itself
+ * included: a scalar is 0, `[]` is 1, `[[]]` is 2. Deeper is DEPTH_EXCEEDED.
+ */
+export const JCS_MAX_DEPTH = 128;
+
+const tooDeep = (): never => {
+  throw new JcsError('DEPTH_EXCEEDED', `nesting deeper than ${JCS_MAX_DEPTH}`);
+};
 
 export interface JcsOptions {
   /** Apply the P1 producer rules (refuse non-NFC). Default true. Verifiers pass false. */
@@ -84,7 +96,8 @@ function compareUtf16(a: string, b: string): number {
   return a.length - b.length;
 }
 
-function serialize(v: unknown, producer: boolean): string {
+function serialize(v: unknown, producer: boolean, depth: number): string {
+  if (v !== null && typeof v === 'object' && depth + 1 > JCS_MAX_DEPTH) tooDeep();
   if (v === null) return 'null';
   if (v === true) return 'true';
   if (v === false) return 'false';
@@ -94,7 +107,7 @@ function serialize(v: unknown, producer: boolean): string {
     return String(v); // ECMA-262 Number::toString, adopted by RFC 8785 3.2.2.3
   }
   if (typeof v === 'string') return serializeString(v, producer);
-  if (Array.isArray(v)) return '[' + v.map((e) => serialize(e, producer)).join(',') + ']';
+  if (Array.isArray(v)) return '[' + v.map((e) => serialize(e, producer, depth + 1)).join(',') + ']';
   if (typeof v === 'object') {
     const rec = v as Record<string, unknown>;
     const keys = Object.keys(rec);
@@ -103,14 +116,14 @@ function serialize(v: unknown, producer: boolean): string {
     }
     const parts = keys.map((k) => [k, serializeString(k, producer)] as const);
     parts.sort((a, b) => compareUtf16(a[0], b[0]));
-    return '{' + parts.map(([k, ks]) => ks + ':' + serialize(rec[k], producer)).join(',') + '}';
+    return '{' + parts.map(([k, ks]) => ks + ':' + serialize(rec[k], producer, depth + 1)).join(',') + '}';
   }
   throw new JcsError('UNSUPPORTED_VALUE', `type ${typeof v} is not JSON`);
 }
 
 /** Canonical JSON text under `jcs-rfc8785`. Throws `JcsError`. */
 export function jcsCanonicalize(value: unknown, options: JcsOptions = {}): string {
-  return serialize(value, options.producerRules ?? true);
+  return serialize(value, options.producerRules ?? true, 0);
 }
 
 /** UTF-8 bytes of `jcsCanonicalize(value, options)`. */
@@ -122,7 +135,8 @@ export function jcsBytes(value: unknown, options: JcsOptions = {}): Buffer {
  * Strict JSON text parser for JCS inputs: RFC 8259 grammar, duplicate member
  * names refused (`DUPLICATE_KEY`) at every level after unescaping, escaped
  * lone surrogates preserved (so the serialiser can refuse them), objects
- * created without a prototype so `"__proto__"` is ordinary data.
+ * created without a prototype so `"__proto__"` is ordinary data, nesting
+ * deeper than JCS_MAX_DEPTH refused (`DEPTH_EXCEEDED`).
  */
 export function parseJcsJson(text: string): unknown {
   let i = 0;
@@ -158,9 +172,10 @@ export function parseJcsJson(text: string): unknown {
       else out += c;
     }
   };
-  const value = (): unknown => {
+  const value = (depth: number): unknown => {
     ws();
     const c = text[i];
+    if ((c === '{' || c === '[') && depth + 1 > JCS_MAX_DEPTH) tooDeep();
     if (c === '{') {
       i++;
       const o: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
@@ -178,7 +193,7 @@ export function parseJcsJson(text: string): unknown {
         seen.add(k);
         ws();
         if (text[i++] !== ':') fail('expected ":"');
-        o[k] = value();
+        o[k] = value(depth + 1);
         ws();
         if (text[i] === ',') {
           i++;
@@ -200,7 +215,7 @@ export function parseJcsJson(text: string): unknown {
         return a;
       }
       for (;;) {
-        a.push(value());
+        a.push(value(depth + 1));
         ws();
         if (text[i] === ',') {
           i++;
@@ -231,7 +246,7 @@ export function parseJcsJson(text: string): unknown {
     i += m[0].length;
     return Number(m[0]);
   };
-  const v = value();
+  const v = value(0);
   ws();
   if (i !== n) fail('trailing data');
   return v;

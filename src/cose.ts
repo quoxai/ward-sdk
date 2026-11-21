@@ -82,6 +82,13 @@ export function cborEncode(v: CborValue): Buffer {
 
 export class CborError extends Error {}
 
+/**
+ * Strict UTF-8 for CBOR text strings (draft Addendum 2 rule 4): invalid UTF-8
+ * throws, and a leading U+FEFF is KEPT as a character (WHATWG TextDecoder
+ * strips it unless ignoreBOM is set). Other languages keep it by default.
+ */
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
 /** Strict decode of the supported subset. Throws CborError on anything else or trailing bytes. */
 export function cborDecode(bytes: Uint8Array): CborValue {
   const buf = Buffer.from(bytes);
@@ -145,7 +152,7 @@ export function cborDecode(bytes: Uint8Array): CborValue {
         need(n);
         i += n;
         try {
-          return new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(i - n, i));
+          return STRICT_UTF8.decode(buf.subarray(i - n, i));
         } catch {
           return fail('invalid UTF-8 text string');
         }
@@ -248,7 +255,7 @@ export function verifyCoseSign1(bytes: Uint8Array, opts: EnvelopeVerifyOptions):
   if (prot.get(H_CANON) !== 'jcs-rfc8785') return fail('CANON_UNKNOWN', `canon ${String(prot.get(H_CANON))}`);
 
   try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(payload);
+    const text = STRICT_UTF8.decode(payload);
     if (!jcsBytes(parseJcsJson(text), { producerRules: false }).equals(payload)) {
       return fail('CANON_MISMATCH', 'payload is not its own JCS form');
     }

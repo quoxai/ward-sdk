@@ -68,7 +68,7 @@ export class KeysetError extends Error {
 
 const B64URL = /^[A-Za-z0-9_-]*$/;
 const HEX16 = /^[0-9a-f]{16}$/;
-const RFC3339_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+const RFC3339_UTC = /^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]{1,9}))?Z$/;
 const SPKI_ED25519_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
 /** Strict base64url (no padding) decode; returns null on any malformed input. */
@@ -78,11 +78,38 @@ export function decodeBase64Url(s: unknown): Buffer | null {
   return b.toString('base64url') === s ? b : null;
 }
 
-/** Parse an RFC 3339 UTC timestamp ("...Z") to epoch ms, or null. */
-export function parseUtcTime(s: unknown): number | null {
-  if (typeof s !== 'string' || !RFC3339_UTC.test(s)) return null;
-  const t = Date.parse(s);
-  return Number.isNaN(t) ? null : t;
+/** Days since 1970-01-01 in the proleptic Gregorian calendar (H. Hinnant). */
+function daysFromCivil(y: number, m: number, d: number): number {
+  const yy = m <= 2 ? y - 1 : y;
+  const era = Math.floor(yy / 400);
+  const yoe = yy - era * 400;
+  const doy = Math.floor((153 * ((m + 9) % 12) + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+/**
+ * Parse a time under the strict RFC 3339 UTC profile (draft Addendum 2 rule 1)
+ * to nanoseconds since the epoch, or null.
+ *
+ * Profile: `YYYY-MM-DDTHH:MM:SS[.f{1,9}]Z`, ASCII digits, uppercase T and Z,
+ * no other offset, a real calendar day (no rollover), hour 00..23, second
+ * 00..59. The result keeps the full given precision (never truncated to
+ * milliseconds), so compare results as bigints. Date.parse is NOT used: its
+ * leniency (rollover, 24:00, ms truncation) is not reproducible elsewhere.
+ */
+export function parseUtcTime(s: unknown): bigint | null {
+  if (typeof s !== 'string') return null;
+  const m = RFC3339_UTC.exec(s);
+  if (!m) return null;
+  const [y, mo, d, hh, mi, ss] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  if (mo < 1 || mo > 12 || d < 1 || hh > 23 || mi > 59 || ss > 59) return null;
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1]!;
+  if (d > dim) return null;
+  const secs = ((daysFromCivil(y, mo, d) * 24 + hh) * 60 + mi) * 60 + ss;
+  const nanos = m[7] ? BigInt(m[7].padEnd(9, '0')) : BigInt(0);
+  return BigInt(secs) * BigInt(1_000_000_000) + nanos;
 }
 
 /** key_id for an Ed25519 raw public key: hex of its first 8 bytes (draft section 2). */
@@ -115,6 +142,8 @@ export function verifyEd25519(rawPub: Uint8Array, bytes: Uint8Array, sigB64u: un
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const nullableTime = (v: unknown): boolean => v === null || parseUtcTime(v) !== null;
+/** Draft Addendum 2 rule 2: these key fields must be present, null when unset. */
+const REQUIRED_NULLABLE = ['not_after', 'revoked_at', 'revocation_reason'] as const;
 
 /** Structural validation. Throws KeysetError('KEYSET_INVALID'). Does NOT check signatures. */
 export function parseKeyset(doc: unknown): Keyset {
@@ -136,6 +165,7 @@ export function parseKeyset(doc: unknown): Keyset {
     const pub = decodeBase64Url(e.public_key);
     if (!pub || pub.length !== 32) bad('public_key must be base64url of 32 bytes');
     if (!Array.isArray(e.purposes) || !(e.purposes as unknown[]).every((p) => typeof p === 'string')) bad('purposes must be strings');
+    for (const f of REQUIRED_NULLABLE) if (!Object.prototype.hasOwnProperty.call(e, f)) bad(`${f} must be present (null when unset)`);
     if (parseUtcTime(e.not_before) === null) bad('not_before must be RFC 3339 UTC');
     if (!nullableTime(e.not_after)) bad('not_after must be RFC 3339 UTC or null');
     if (e.status !== 'active' && e.status !== 'retired' && e.status !== 'revoked') bad('status must be active|retired|revoked');
