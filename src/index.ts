@@ -76,6 +76,67 @@ export {
   type Keypair,
 } from './sign.js';
 
+// TRUST-LAYER P1: canonical profiles, key sets, rule engine, envelopes
+export {
+  jcsCanonicalize,
+  jcsBytes,
+  parseJcsJson,
+  JcsError,
+  type JcsErrorCode,
+  type JcsOptions,
+} from './jcs.js';
+export {
+  CANON_PROFILES,
+  canonicalizeForProfile,
+  isCanonProfileId,
+  legacyChainHash,
+  ProfileNotImplementedError,
+  type CanonProfileId,
+} from './profiles.js';
+export {
+  parseKeyset,
+  verifyKeyset,
+  resolveKey,
+  keysetSignedBytes,
+  keyIdFromRawPublicKey,
+  ed25519PublicKeyFromRaw,
+  decodeBase64Url,
+  KeysetError,
+  type Keyset,
+  type KeysetKey,
+  type KeysetSignature,
+  type KeyStatus,
+  type PinnedKey,
+  type KeysetErrorCode,
+  type VerifyKeysetOptions,
+  type ResolveResult,
+} from './keyset.js';
+export {
+  verifyArtifact,
+  signJsonEnvelope,
+  verifyJsonEnvelope,
+  type ArtifactSignature,
+  type TrustContext,
+  type TrustResult,
+  type TrustResultCode,
+  type TrustNote,
+  type TrustWarning,
+  type TimeProof,
+  type JsonEnvelope,
+  type EnvelopeVerifyOptions,
+} from './verify-artifact.js';
+export {
+  signCoseSign1,
+  verifyCoseSign1,
+  cborEncode,
+  cborDecode,
+  CborTag,
+  CborError,
+  COSE_SIGN1_TAG,
+  type CborValue,
+  type CoseSignOptions,
+} from './cose.js';
+
 // Storage (also available via "@quox/ward/store")
 export {
   InMemoryStore,

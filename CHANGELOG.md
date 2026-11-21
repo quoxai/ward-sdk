@@ -5,6 +5,27 @@ to the WARD protocol version it implements (currently v0.2).
 
 ## [Unreleased]
 
+### TRUST-LAYER P1: key sets, JCS, rule engine, COSE (additive API)
+
+#### Added
+- `jcsCanonicalize` / `jcsBytes` / `parseJcsJson`: profile `jcs-rfc8785`
+  (RFC 8785) with the P1 producer rules (refuse non-NFC) on by default;
+  verifiers pass `{ producerRules: false }`.
+- `verifyKeyset` / `parseKeyset` / `resolveKey`: key set documents signed by a
+  pinned root over jcs(set minus set_signatures), seq rollback refused via the
+  caller's `lastSeenSeq`, key_id re-derivation enforced.
+- `verifyArtifact`: the shared rule engine (VALID, INTEGRITY_ONLY, UNKNOWN_KEY,
+  KEY_PURPOSE, EMBEDDED_KEY_MISMATCH, KEY_REVOKED, KEY_OUTSIDE_WINDOW, ...)
+  with SIGNED_BEFORE_REVOCATION and TIME_UNCORROBORATED. Time proofs are the
+  P1 test stand-in (`test-time-statement-v0`); RFC 3161 arrives in P4.
+- `signJsonEnvelope` / `verifyJsonEnvelope` and `signCoseSign1` /
+  `verifyCoseSign1` (RFC 9052, Ed25519 only, internal CBOR codec).
+- `canonicalizeForProfile` / `legacyChainHash`: profile dispatch;
+  `quox-sortkeys-v1` is a stub that refuses (not yet implemented).
+- `conformance/fixtures/trust/`: copy of the WARD spec repo's vectors/trust,
+  synced by `npm run vectors:sync`, checked by `npm run vectors:check` and by
+  MANIFEST.json hashes on every test run.
+
 ### WARD v0.2 protocol support (breaking hash scheme, additive API)
 
 Implements the WARD v0.2 spec revision: canonical-JSON chain hashing

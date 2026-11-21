@@ -36,7 +36,9 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "fixtures": "tsc -p tsconfig.gen.json && node dist/conformance/generate.js"
+    "fixtures": "tsc -p tsconfig.gen.json && node dist/conformance/generate.js",
+    "vectors:sync": "node conformance/sync-trust-vectors.mjs",
+    "vectors:check": "node conformance/sync-trust-vectors.mjs --check"
   },
   "keywords": [
     "ward",
