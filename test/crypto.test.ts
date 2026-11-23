@@ -64,4 +64,32 @@ describe('crypto — SPEC §3.2, §4', () => {
   it('canonicalize is order-independent (payloadHash stable)', () => {
     expect(payloadHash({ x: 1, y: 2 })).toBe(payloadHash({ y: 2, x: 1 }));
   });
+
+  // SPEC 3.2 rule 4 and its scope note: WARD-CANON-1 defines no serialisation
+  // for non-integer numbers, so canonicalize rejects them (finding
+  // FND_01M84HWG1A6KESWYMXY2XP0RDM; vectors num_1_5, num_0_1, num_1e-7).
+  it('canonicalize rejects non-integer numbers (NON_INTEGER)', () => {
+    expect(() => canonicalize(1.5)).toThrow(/NON_INTEGER/);
+    expect(() => canonicalize(0.1)).toThrow(/NON_INTEGER/);
+    expect(() => canonicalize(1e-7)).toThrow(/NON_INTEGER/);
+    expect(() => canonicalize({ a: [1, 2, -0.5] })).toThrow(/NON_INTEGER/);
+    expect(() => payloadHash({ price: 9.99 })).toThrow(/NON_INTEGER/);
+    expect(canonicalize(-0)).toBe('0');
+  });
+
+  // CANON.md section 3: the 128 nesting limit applies to ward-canon-1; the
+  // container counts ([] is depth 1). Vector depth_129.
+  it('canonicalize accepts nesting depth 128 and rejects 129 (DEPTH_EXCEEDED)', () => {
+    const nest = (depth: number, container: 'array' | 'object', leaf: unknown): unknown => {
+      let x = leaf;
+      for (let d = 0; d < depth; d++) x = container === 'array' ? [x] : { a: x };
+      return x;
+    };
+    expect(canonicalize(nest(128, 'array', 0))).toBe('['.repeat(128) + '0' + ']'.repeat(128));
+    expect(() => canonicalize(nest(128, 'object', 0))).not.toThrow();
+    expect(() => canonicalize(nest(127, 'array', []))).not.toThrow();
+    expect(() => canonicalize(nest(129, 'array', 0))).toThrow(/DEPTH_EXCEEDED/);
+    expect(() => canonicalize(nest(129, 'object', 0))).toThrow(/DEPTH_EXCEEDED/);
+    expect(() => canonicalize(nest(128, 'array', []))).toThrow(/DEPTH_EXCEEDED/);
+  });
 });
