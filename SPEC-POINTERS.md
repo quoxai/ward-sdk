@@ -7,17 +7,18 @@ existing v0.1 chains under the legacy scheme (SPEC Appendix A), selected
 per-entry by `ward_version` (SPEC §16.1). Some spec-adjacent capabilities are
 intentionally out of core to preserve the zero-dependency property.
 
-## Non-integer numbers in `payloadHash` inputs: resolved upstream, not a gap
+## Non-integer numbers in `payloadHash` inputs: rejected, caller defines its own form
 
-`canonicalize`/`payloadHash` accept non-integer finite numbers (rejecting only
-exponent notation), while WARD-CANON-1's integer rule (SPEC §3.2 rule 4) is
-silent on floats. This is intentional, not an open ambiguity: SPEC §3.2's
-scope note states WARD's own hash bodies contain no non-integer numbers, and
-WARD-CANON-1 deliberately defines no serialization for them; a caller hashing
-a source event with non-integer numbers via `payloadHash` must define and
-document its own canonical number form, and WARD treats the resulting
-`payload_hash` as an opaque commitment either way. No SDK change follows from
-this; `chainHashV2`'s own hash-body fields never include a non-integer number.
+`canonicalize`/`payloadHash` reject non-integer numbers (`NON_INTEGER`), as
+WARD-CANON-1 requires: SPEC §3.2's scope note states WARD's own hash bodies
+contain no non-integer numbers and WARD-CANON-1 deliberately defines no
+serialization for them. A caller hashing a source event with non-integer
+numbers must define and document its own canonical number form and pass the
+resulting digest as `payloadHash`; WARD treats `payload_hash` as an opaque
+commitment either way. `canonicalize` also refuses nesting deeper than 128
+(`DEPTH_EXCEEDED`, the ward CANON.md section 3 limit). Before TRUST-LAYER
+(finding FND_01M84HWG1A6KESWYMXY2XP0RDM) the SDK rendered non-integers without
+an exponent and set no depth limit; both were deviations from the profile.
 
 ## key_id format is spec-doc opaque, not just SDK-opaque
 

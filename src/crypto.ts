@@ -101,16 +101,27 @@ function compareUtf8Bytes(a: string, b: string): number {
  *      is not is REJECTED (thrown), never silently repaired.
  *   4. Integers are bounded to +/-(2^53 - 1) and serialized in exact decimal
  *      form (no leading zeros, no plus sign). Non-finite numbers throw.
- *      Non-integer finite numbers are rendered without exponent notation
- *      where the specific field does not require an integer.
+ *      Non-integer numbers throw (NON_INTEGER): WARD-CANON-1 defines no
+ *      serialisation for them (SPEC §3.2 scope note). A caller hashing a
+ *      source event that holds non-integers must define its own canonical
+ *      number form before calling `payloadHash`.
  *   5. Duplicate JSON member names must be rejected by the parser feeding
  *      this function; canonicalize itself operates on already-parsed JS
  *      objects, which cannot represent a duplicate key, so that rule is
  *      enforced at the parse boundary (see `parseStrictJson`), not here.
  *   `undefined` object values are omitted (the field is absent), matching
  *   how the writer treats OPTIONAL fields it did not set.
+ *   Nesting deeper than WARD_CANON_MAX_DEPTH (128) throws (DEPTH_EXCEEDED,
+ *   CANON.md section 3); the container counts, so `[]` is depth 1.
  */
 export function canonicalize(value: unknown): string {
+  return canonicalizeAt(value, 0);
+}
+
+/** Maximum nesting depth for WARD-CANON-1 (CANON.md section 3): `[]` is 1. */
+export const WARD_CANON_MAX_DEPTH = 128;
+
+function canonicalizeAt(value: unknown, depth: number): string {
   if (value === undefined) {
     throw new Error('canonicalize: undefined is not serializable; omit the field instead');
   }
@@ -129,11 +140,9 @@ export function canonicalize(value: unknown): string {
       }
       return String(value);
     }
-    const s = String(value);
-    if (/[eE]/.test(s)) {
-      throw new Error(`canonicalize: number ${s} requires exponent notation, not canonical-safe`);
-    }
-    return s;
+    throw new Error(
+      `canonicalize: NON_INTEGER: number ${String(value)} is not an integer; WARD-CANON-1 defines no serialisation for non-integers (SPEC §3.2 rule 4)`,
+    );
   }
   if (typeof value === 'string') {
     if (!isWellFormedNfc(value)) {
@@ -143,8 +152,11 @@ export function canonicalize(value: unknown): string {
     }
     return JSON.stringify(value);
   }
+  if (value !== null && typeof value === 'object' && depth + 1 > WARD_CANON_MAX_DEPTH) {
+    throw new Error(`canonicalize: DEPTH_EXCEEDED: nesting deeper than ${WARD_CANON_MAX_DEPTH} (CANON.md section 3)`);
+  }
   if (Array.isArray(value)) {
-    return '[' + value.map((v) => canonicalize(v)).join(',') + ']';
+    return '[' + value.map((v) => canonicalizeAt(v, depth + 1)).join(',') + ']';
   }
 
   const record = value as Record<string, unknown>;
@@ -157,7 +169,7 @@ export function canonicalize(value: unknown): string {
     }
   }
   keys.sort(compareUtf8Bytes);
-  const pairs = keys.map((k) => JSON.stringify(k) + ':' + canonicalize(record[k]));
+  const pairs = keys.map((k) => JSON.stringify(k) + ':' + canonicalizeAt(record[k], depth + 1));
   return '{' + pairs.join(',') + '}';
 }
 

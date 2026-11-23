@@ -5,6 +5,15 @@ to the WARD protocol version it implements (currently v0.2).
 
 ## [Unreleased]
 
+### TRUST-LAYER: WARD-CANON-1 conformance fixes
+
+#### Changed (stricter)
+- `canonicalize` (and so `payloadHash` and `chainHashV2`) now rejects
+  non-integer numbers (`NON_INTEGER`) and nesting deeper than 128
+  (`DEPTH_EXCEEDED`), as WARD SPEC §3.2 and the ward CANON.md section 3 limit
+  require (finding FND_01M84HWG1A6KESWYMXY2XP0RDM). Previously a non-integer
+  was rendered without an exponent and depth was unbounded.
+
 ### TRUST-LAYER P1: key sets, JCS, rule engine, COSE (additive API)
 
 #### Added
