@@ -41,13 +41,12 @@ export {
   type ChainHashV2Input,
 } from './crypto.js';
 
-// NFC decided on a tested Unicode version only (TRUST-LAYER-P9)
+// NFC decided when every code point is assigned locally (TRUST-LAYER-P9)
 export {
-  NFC_TESTED_UNICODE,
   NFC_UNVERIFIABLE,
-  LATIN1_NFD_PAIRS,
   checkNfc,
-  nfcDecidable,
+  isUnassigned,
+  isNoncharacter,
   unicodeVersion,
   type NfcDecision,
 } from './nfc.js';

@@ -131,7 +131,7 @@ export interface PartialResult {
 
 /**
  * UNVERIFIABLE result (this SDK's own, as the Go verifier's): a hash-body
- * string's NFC cannot be decided on the running Unicode version (src/nfc.ts)
+ * string holds a code point unassigned in the local Unicode data (src/nfc.ts)
  * and the walk found no definite failure. Never an accept.
  */
 export interface UnverifiableResult {
@@ -142,8 +142,8 @@ export interface UnverifiableResult {
 }
 
 /**
- * A ward_verification_result (VERIFICATION.md §4), plus UNVERIFIABLE on an
- * untested Unicode version.
+ * A ward_verification_result (VERIFICATION.md §4), plus UNVERIFIABLE when a
+ * hash-body string holds a code point unassigned in the local Unicode data.
  */
 export type VerificationResult = IntactResult | BrokenResult | PartialResult | UnverifiableResult;
 

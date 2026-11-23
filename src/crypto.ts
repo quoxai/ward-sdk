@@ -6,7 +6,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { NFC_TESTED_UNICODE, NFC_UNVERIFIABLE, checkNfc, unicodeVersion, type NfcDecision } from './nfc.js';
+import { NFC_UNVERIFIABLE, checkNfc, unverifiableMessage, type NfcDecision } from './nfc.js';
 
 /** SHA-256 of a UTF-8 string, lowercase hex (64 chars). SPEC §4.1, §4.2. */
 export function sha256(input: string): string {
@@ -79,18 +79,18 @@ function isWellFormedUtf16(s: string): boolean {
 
 /**
  * True if `s` is well-formed Unicode (no unpaired surrogates) and already in
- * NFC (SPEC §3.2 rule 3) under the running Node's ICU. Does not throw.
- * Machine-dependent: `canonicalize` and `verifyChain` decide through
- * `wellFormedNfcDecision` instead, which is pinned to a tested Unicode version.
+ * NFC (SPEC §3.2 rule 3). Does not throw. False too when `s` holds a code
+ * point unassigned in the local Unicode data (undecidable here, so never
+ * accepted; see src/nfc.ts and `wellFormedNfcDecision`).
  */
 export function isWellFormedNfc(s: string): boolean {
-  return isWellFormedUtf16(s) && s.normalize('NFC') === s;
+  return wellFormedNfcDecision(s) === 'IS_NFC';
 }
 
 /**
  * NOT_NFC when `s` is not well-formed Unicode, else `checkNfc(s)`: decided
- * fully on a tested Unicode version (NFC_TESTED_UNICODE), elsewhere only
- * inside the Latin-1 tables, UNKNOWN otherwise (see src/nfc.ts).
+ * with `normalize` when every code point is assigned in the local data,
+ * UNKNOWN otherwise (see src/nfc.ts).
  */
 export function wellFormedNfcDecision(s: string): NfcDecision {
   return isWellFormedUtf16(s) ? checkNfc(s) : 'NOT_NFC';
@@ -114,9 +114,8 @@ function compareUtf8Bytes(a: string, b: string): number {
  *      at every nesting level.
  *   3. Strings MUST be well-formed Unicode and already in NFC; a string that
  *      is not is REJECTED (thrown), never silently repaired.
- *      NFC is decided on Unicode 17.0 (NFC_TESTED_UNICODE); on any other
- *      Unicode version a string outside U+0000..U+00FF that the Latin-1
- *      tables cannot decide throws NFC_UNVERIFIABLE (src/nfc.ts).
+ *      A string holding a code point unassigned in the local Unicode data
+ *      throws NFC_UNVERIFIABLE (src/nfc.ts, Normalization Stability).
  *   4. Integers are bounded to +/-(2^53 - 1) and serialized in exact decimal
  *      form (no leading zeros, no plus sign). Non-finite numbers throw.
  *      Non-integer numbers throw (NON_INTEGER): WARD-CANON-1 defines no
@@ -139,21 +138,19 @@ export function canonicalize(value: unknown): string {
 interface CanonCtx {
   payload: boolean;
   checkNfc: boolean;
-  undecided: boolean;
+  undecided: string | undefined;
 }
 
-// NFC is decided through src/nfc.ts. On an untested Unicode version a string
-// the Latin-1 tables cannot decide is refused as NFC_UNVERIFIABLE (never an
-// accept, never NON_NFC); a definite failure anywhere in the value wins over
+// NFC is decided through src/nfc.ts. A string holding a code point unassigned
+// in the local Unicode data is refused as NFC_UNVERIFIABLE (never an accept,
+// never NON_NFC); a definite failure anywhere in the value wins over
 // it, as in the Go verifier. checkNfc=false skips only the NFC rule (the
 // chain walker decided it in Step 0); well-formedness is always required.
 function canonicalizeWith(value: unknown, payload: boolean, checkNfc: boolean): string {
-  const ctx: CanonCtx = { payload, checkNfc, undecided: false };
+  const ctx: CanonCtx = { payload, checkNfc, undecided: undefined };
   const out = canonicalizeAt(value, 0, ctx);
-  if (ctx.undecided) {
-    throw new Error(
-      `canonicalize: ${NFC_UNVERIFIABLE}: a string outside U+0000..U+00FF needs Unicode ${NFC_TESTED_UNICODE.join(', ')} to decide NFC (running ${String(unicodeVersion())}); refused, not accepted`,
-    );
+  if (ctx.undecided !== undefined) {
+    throw new Error(`canonicalize: ${NFC_UNVERIFIABLE}: ${unverifiableMessage(ctx.undecided)}`);
   }
   return out;
 }
@@ -161,7 +158,7 @@ function canonicalizeWith(value: unknown, payload: boolean, checkNfc: boolean): 
 function nfcAccepts(s: string, ctx: CanonCtx): boolean {
   if (!ctx.checkNfc) return isWellFormedUtf16(s);
   const d = wellFormedNfcDecision(s);
-  if (d === 'UNKNOWN') ctx.undecided = true;
+  if (d === 'UNKNOWN' && ctx.undecided === undefined) ctx.undecided = s;
   return d !== 'NOT_NFC';
 }
 

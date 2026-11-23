@@ -10,7 +10,7 @@
 
 import type { KeyObject } from 'node:crypto';
 import { chainHash as legacyChainHash, chainHashV2, genesisHash, wellFormedNfcDecision } from './crypto.js';
-import { NFC_UNVERIFIABLE } from './nfc.js';
+import { NFC_UNVERIFIABLE, unicodeVersion, unverifiableMessage } from './nfc.js';
 import { verifyTipSignature, deriveKeyId } from './sign.js';
 import {
   WARD_VERSION,
@@ -103,7 +103,7 @@ function validateEntryWellFormedness(
     const value = (entry as unknown as Record<string, string>)[field];
     const decision = wellFormedNfcDecision(value);
     if (decision === 'UNKNOWN') {
-      // Untested Unicode version (src/nfc.ts): neither accepted nor rejected.
+      // A code point unassigned locally (src/nfc.ts): neither accepted nor rejected.
       if (undecided.length === 0) undecided.push(field);
       continue;
     }
@@ -165,8 +165,8 @@ export function verifyChain(
   entries: readonly WardEntry[],
   opts: VerifyOptions = {},
 ): VerificationResult {
-  // NFC is decided on a tested Unicode version only (src/nfc.ts). Elsewhere a
-  // hash-body string the Latin-1 tables cannot decide never yields INTACT: a
+  // NFC is decided when every code point is assigned locally (src/nfc.ts); a
+  // hash-body string holding a locally unassigned one never yields INTACT: a
   // definite failure in the walk is still BROKEN, otherwise the result is
   // UNVERIFIABLE (NFC_UNVERIFIABLE), as the Go verifier does.
   const undecided: Record<string, unknown>[] = [];
@@ -224,7 +224,8 @@ function walkChain(
         seq: entry.seq,
         ward_entry_id: entry.ward_entry_id,
         field,
-        message: `${field} is outside U+0000..U+00FF: NFC cannot be decided on this Unicode version`,
+        unicode_version: unicodeVersion(),
+        message: `${field}: ${unverifiableMessage((entry as unknown as Record<string, string>)[field]!)}`,
       });
     }
   }

@@ -8,7 +8,7 @@
  *   and non-finite numbers refused.
  * - Producer rules (`producerRules: true`, the default) additionally refuse
  *   strings and member names that are not NFC (decided by src/nfc.ts: fully
- *   on a tested Unicode version, else NFC_UNVERIFIABLE outside Latin-1). The
+ *   a code point unassigned in the local Unicode data is NFC_UNVERIFIABLE). The
  *   bytes of anything accepted are unchanged, so third-party JCS verifiers still interoperate.
  *
  * Duplicate member names (I-JSON, RFC 7493 2.3) cannot exist in a parsed JS
@@ -17,7 +17,7 @@
  * Zero runtime dependencies.
  */
 
-import { NFC_TESTED_UNICODE, checkNfc, unicodeVersion } from './nfc.js';
+import { checkNfc, unverifiableMessage } from './nfc.js';
 
 export type JcsErrorCode =
   | 'DUPLICATE_KEY'
@@ -77,10 +77,7 @@ function serializeString(s: string, producer: boolean): string {
       throw new JcsError('NON_NFC', `string is not NFC (refused, never repaired): ${JSON.stringify(s)}`);
     }
     if (d === 'UNKNOWN') {
-      throw new JcsError(
-        'NFC_UNVERIFIABLE',
-        `NFC is decided only on Unicode ${NFC_TESTED_UNICODE.join(', ')} (running ${String(unicodeVersion())}); a string outside U+0000..U+00FF is refused: ${JSON.stringify(s)}`,
-      );
+      throw new JcsError('NFC_UNVERIFIABLE', `${unverifiableMessage(s)}: ${JSON.stringify(s)}`);
     }
   }
   let out = '"';
