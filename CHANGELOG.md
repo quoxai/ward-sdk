@@ -20,6 +20,10 @@ to the WARD protocol version it implements (currently v0.2).
   (`DEPTH_EXCEEDED`), as WARD SPEC §3.2 and the ward CANON.md section 3 limit
   require (finding FND_01M84HWG1A6KESWYMXY2XP0RDM). Previously a non-integer
   was rendered without an exponent and depth was unbounded.
+- `payloadHash` is NOT affected by those rejects: per the SPEC §3.2 scope note
+  the payload form is the caller's, so it keeps accepting finite non-integers,
+  now in the documented RFC 8785 / ES6 number form (exponent forms such as
+  `1e-7`, previously refused, are accepted), with no depth limit.
 
 ### TRUST-LAYER P1: key sets, JCS, rule engine, COSE (additive API)
 

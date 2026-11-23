@@ -115,13 +115,16 @@ function compareUtf8Bytes(a: string, b: string): number {
  *   CANON.md section 3); the container counts, so `[]` is depth 1.
  */
 export function canonicalize(value: unknown): string {
-  return canonicalizeAt(value, 0);
+  return canonicalizeAt(value, 0, false);
 }
 
 /** Maximum nesting depth for WARD-CANON-1 (CANON.md section 3): `[]` is 1. */
 export const WARD_CANON_MAX_DEPTH = 128;
 
-function canonicalizeAt(value: unknown, depth: number): string {
+// `payload` mode is the documented payloadHash form (see payloadHash): finite
+// non-integers in the RFC 8785 / ES6 number form, no depth limit. Every other
+// rule is WARD-CANON-1's.
+function canonicalizeAt(value: unknown, depth: number, payload: boolean): string {
   if (value === undefined) {
     throw new Error('canonicalize: undefined is not serializable; omit the field instead');
   }
@@ -140,6 +143,10 @@ function canonicalizeAt(value: unknown, depth: number): string {
       }
       return String(value);
     }
+    if (payload) {
+      // ECMA-262 Number::toString, the RFC 8785 3.2.2.3 form (as src/jcs.ts).
+      return String(value);
+    }
     throw new Error(
       `canonicalize: NON_INTEGER: number ${String(value)} is not an integer; WARD-CANON-1 defines no serialisation for non-integers (SPEC §3.2 rule 4)`,
     );
@@ -152,11 +159,11 @@ function canonicalizeAt(value: unknown, depth: number): string {
     }
     return JSON.stringify(value);
   }
-  if (value !== null && typeof value === 'object' && depth + 1 > WARD_CANON_MAX_DEPTH) {
+  if (!payload && value !== null && typeof value === 'object' && depth + 1 > WARD_CANON_MAX_DEPTH) {
     throw new Error(`canonicalize: DEPTH_EXCEEDED: nesting deeper than ${WARD_CANON_MAX_DEPTH} (CANON.md section 3)`);
   }
   if (Array.isArray(value)) {
-    return '[' + value.map((v) => canonicalizeAt(v, depth + 1)).join(',') + ']';
+    return '[' + value.map((v) => canonicalizeAt(v, depth + 1, payload)).join(',') + ']';
   }
 
   const record = value as Record<string, unknown>;
@@ -169,13 +176,29 @@ function canonicalizeAt(value: unknown, depth: number): string {
     }
   }
   keys.sort(compareUtf8Bytes);
-  const pairs = keys.map((k) => JSON.stringify(k) + ':' + canonicalizeAt(record[k], depth + 1));
+  const pairs = keys.map((k) => JSON.stringify(k) + ':' + canonicalizeAt(record[k], depth + 1, payload));
   return '{' + pairs.join(',') + '}';
 }
 
-/** SHA-256 payload hash of an object via its canonical JSON (SPEC §10.1). */
+/**
+ * SHA-256 payload hash of a source event (SPEC §10.1), over this documented
+ * canonical form. WARD treats payload_hash as an opaque commitment, and
+ * WARD-CANON-1 defines no non-integer form (SPEC §3.2 scope note), so the
+ * caller-side form is defined here:
+ *   - WARD-CANON-1 for everything it covers: UTF-8 byte key order, minimal
+ *     escaping, well-formed NFC strings required, integers within
+ *     +/-(2^53 - 1), NaN and Infinity rejected;
+ *   - finite non-integers in the RFC 8785 / ES6 number form (the
+ *     ECMA-262 Number::toString of src/jcs.ts, e.g. 19.99, 0.1, 1e-7);
+ *   - no nesting depth limit (the spec sets none for payloads).
+ * For any payload whose member names sort the same under UTF-8 and UTF-16
+ * order (every name inside the BMP, or no U+E000..U+FFFF name beside a
+ * supplementary-plane one) and whose integers are in range, this equals
+ * sha256(jcsCanonicalize(payload)). Payloads with no non-integers hash
+ * exactly as before.
+ */
 export function payloadHash(obj: unknown): string {
-  return sha256(canonicalize(obj));
+  return sha256(canonicalizeAt(obj, 0, true));
 }
 
 /**

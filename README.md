@@ -91,6 +91,11 @@ import { payloadHash } from '@quox/ward';
 const h = payloadHash(sourceEvent); // SHA-256 over canonical JSON (SPEC §3.2)
 ```
 
+`payloadHash` uses WARD-CANON-1 plus one documented extension for caller
+payloads: finite non-integers are written in the RFC 8785 / ES6 number form
+(`19.99`, `0.1`), and no depth limit applies. WARD's own hash bodies
+(`chainHashV2`) reject non-integers. See SPEC-POINTERS.md.
+
 ## CLI: `ward-verify`
 
 Verify a portable chain export file. Exit codes mirror `ward-service`:

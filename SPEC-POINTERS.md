@@ -7,18 +7,27 @@ existing v0.1 chains under the legacy scheme (SPEC Appendix A), selected
 per-entry by `ward_version` (SPEC §16.1). Some spec-adjacent capabilities are
 intentionally out of core to preserve the zero-dependency property.
 
-## Non-integer numbers in `payloadHash` inputs: rejected, caller defines its own form
+## Non-integer numbers: rejected in WARD hash bodies, documented form in `payloadHash`
 
-`canonicalize`/`payloadHash` reject non-integer numbers (`NON_INTEGER`), as
-WARD-CANON-1 requires: SPEC §3.2's scope note states WARD's own hash bodies
-contain no non-integer numbers and WARD-CANON-1 deliberately defines no
-serialization for them. A caller hashing a source event with non-integer
-numbers must define and document its own canonical number form and pass the
-resulting digest as `payloadHash`; WARD treats `payload_hash` as an opaque
-commitment either way. `canonicalize` also refuses nesting deeper than 128
-(`DEPTH_EXCEEDED`, the ward CANON.md section 3 limit). Before TRUST-LAYER
-(finding FND_01M84HWG1A6KESWYMXY2XP0RDM) the SDK rendered non-integers without
-an exponent and set no depth limit; both were deviations from the profile.
+`canonicalize` (WARD-CANON-1, used for every WARD hash body: `chainHashV2`)
+rejects non-integer numbers (`NON_INTEGER`) and nesting deeper than 128
+(`DEPTH_EXCEEDED`, the ward CANON.md section 3 limit). SPEC §3.2's scope note
+states WARD's own hash bodies contain no non-integer numbers and WARD-CANON-1
+deliberately defines no serialization for them; before TRUST-LAYER (finding
+FND_01M84HWG1A6KESWYMXY2XP0RDM) the SDK rendered non-integers and set no depth
+limit there.
+
+The same scope note makes the source-event payload form the caller's to
+define, with `payload_hash` an opaque commitment. `payloadHash` is such a
+caller-side helper, and its form is documented: WARD-CANON-1 for everything
+it covers (UTF-8 byte key order, NFC strings, integers within
++/-(2^53 - 1), NaN and Infinity rejected), plus finite non-integers in the
+RFC 8785 / ES6 number form (`19.99`, `0.1`, `1e-7`, as `src/jcs.ts`), and no
+depth limit (the spec sets none for payloads). For payloads whose member
+names sort the same under UTF-8 and UTF-16 order and whose integers are in
+range, `payloadHash(p) === sha256(jcsCanonicalize(p))`. Payloads without
+non-integers hash exactly as before. Callers that want a different form hash
+it themselves and pass the digest.
 
 ## key_id format is spec-doc opaque, not just SDK-opaque
 

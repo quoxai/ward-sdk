@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
-import { sha256, genesisHash, chainHash, canonicalize, payloadHash } from '../src/crypto.js';
+import { sha256, genesisHash, chainHash, chainHashV2, canonicalize, payloadHash } from '../src/crypto.js';
+import { jcsCanonicalize } from '../src/jcs.js';
 
 describe('crypto — SPEC §3.2, §4', () => {
   it('sha256 returns 64-char lowercase hex', () => {
@@ -73,7 +74,6 @@ describe('crypto — SPEC §3.2, §4', () => {
     expect(() => canonicalize(0.1)).toThrow(/NON_INTEGER/);
     expect(() => canonicalize(1e-7)).toThrow(/NON_INTEGER/);
     expect(() => canonicalize({ a: [1, 2, -0.5] })).toThrow(/NON_INTEGER/);
-    expect(() => payloadHash({ price: 9.99 })).toThrow(/NON_INTEGER/);
     expect(canonicalize(-0)).toBe('0');
   });
 
@@ -91,5 +91,39 @@ describe('crypto — SPEC §3.2, §4', () => {
     expect(() => canonicalize(nest(129, 'array', 0))).toThrow(/DEPTH_EXCEEDED/);
     expect(() => canonicalize(nest(129, 'object', 0))).toThrow(/DEPTH_EXCEEDED/);
     expect(() => canonicalize(nest(128, 'array', []))).toThrow(/DEPTH_EXCEEDED/);
+  });
+
+  // SPEC 3.2 scope note: WARD-CANON-1 has no non-integer form because WARD's
+  // own hash bodies hold none; a source-event payload_hash is the caller's
+  // opaque commitment. payloadHash therefore keeps accepting finite
+  // non-integers, written in the RFC 8785 / ES6 number form (src/jcs.ts).
+  it('payloadHash accepts finite non-integers in the RFC 8785 number form and equals sha256(jcs(payload))', () => {
+    const payload = { price: 19.99, rate: 0.1, tiny: 1e-7, n: 3, name: 'invoice', items: [{ q: 2, unit: 9.5 }] };
+    const h = payloadHash(payload);
+    expect(h).toBe(payloadHash(JSON.parse(JSON.stringify(payload))));
+    expect(h).toBe(sha256(jcsCanonicalize(payload)));
+    expect(payloadHash({ x: 19.99 })).toBe(sha256('{"x":19.99}'));
+    expect(payloadHash({ x: 0.1 })).toBe(sha256('{"x":0.1}'));
+  });
+
+  it('payloadHash still rejects NaN and Infinity', () => {
+    expect(() => payloadHash({ x: NaN })).toThrow();
+    expect(() => payloadHash({ x: Infinity })).toThrow();
+    expect(() => payloadHash({ x: -Infinity })).toThrow();
+  });
+
+  it('payloadHash sets no depth limit (the spec sets none for caller payloads)', () => {
+    let x: unknown = 0;
+    for (let d = 0; d < 129; d++) x = [x];
+    expect(() => payloadHash(x)).not.toThrow();
+  });
+
+  it('WARD hash bodies still reject non-integers (chainHashV2 seq 1.5, canonicalize 19.99)', () => {
+    const body = {
+      wardVersion: '0.2', wardEntryId: 'e1', chainId: 'c', seq: 1.5, witnessedAt: '2026-01-01T00:00:00.000Z',
+      sourceKind: 'AEE', sourceId: 's', payloadHash: 'a'.repeat(64), prevChainHash: 'b'.repeat(64), issuerId: 'i',
+    };
+    expect(() => chainHashV2(body)).toThrow(/NON_INTEGER/);
+    expect(() => canonicalize({ x: 19.99 })).toThrow(/NON_INTEGER/);
   });
 });
