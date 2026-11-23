@@ -216,6 +216,14 @@ describe('NFC precedence: decided failures dominate (TRUST-LAYER-P9)', () => {
     expect(outcome(three(2))[0]).toBe('INTACT');
   });
 
+  it('one undecidable code point makes the whole string undecidable, even beside a non-NFC pair', () => {
+    zheUnknown();
+    expect(checkNfc('cafe\u0301-\u0436')).toBe('UNKNOWN');
+    expect(thrown(() => canonicalize('cafe\u0301-\u0436'))).toMatch(/NFC_UNVERIFIABLE/);
+    setUnassignedPredicateForTests(undefined);
+    expect(checkNfc('cafe\u0301-\u0436')).toBe('NOT_NFC');
+  });
+
   it('(c) undecidable string at the head, broken link earlier: BROKEN CHAIN_LINK_BROKEN', () => {
     zheUnknown();
     expect(outcome(three(3, 2))).toEqual(['BROKEN', 'CHAIN_LINK_BROKEN', 2]);
