@@ -46,12 +46,20 @@ const HASH_FIELDS = ['payload_hash', 'prev_chain_hash', 'chain_hash'] as const;
  * contain the reserved "::" sequence (SPEC §5.2). Returns a detail object
  * naming the failing rule, or `null` if the entry is well-formed.
  *
+ * Legacy scoping (SPEC Appendix A): the NFC / well-formed-Unicode rule and
+ * the "::" prohibition apply to v0.2 and later entries only. For an entry
+ * with ward_version "0.1" each such finding is appended to `warnings`
+ * instead (one per failing field, "::" first) and verification continues.
+ *
  * Duplicate JSON member names (WARD-CANON-1 rule 5) are NOT re-checked here:
  * `entries` are already-parsed JS objects, which cannot represent a
  * duplicate key by construction. That rule is enforced at the byte-parsing
  * boundary instead (`parseStrictJson`, used by FileStore and the CLI).
  */
-function validateEntryWellFormedness(entry: WardEntry): Record<string, unknown> | null {
+function validateEntryWellFormedness(
+  entry: WardEntry,
+  warnings: string[],
+): Record<string, unknown> | null {
   for (const field of HASH_BODY_STRING_FIELDS) {
     const value = (entry as unknown as Record<string, unknown>)[field];
     if (value === null) {
@@ -77,14 +85,26 @@ function validateEntryWellFormedness(entry: WardEntry): Record<string, unknown> 
     return { field: 'source_kind', rule: 'enum', message: `unrecognized source_kind: ${String(entry.source_kind)}` };
   }
 
+  const legacy = entry.ward_version === LEGACY_WARD_VERSION;
+
   if (entry.chain_id.includes('::')) {
-    return { field: 'chain_id', rule: 'reserved-delimiter', message: 'chain_id MUST NOT contain "::" (SPEC §5.2)' };
+    if (!legacy) {
+      return { field: 'chain_id', rule: 'reserved-delimiter', message: 'chain_id MUST NOT contain "::" (SPEC §5.2)' };
+    }
+    warnings.push(
+      `entry seq ${entry.seq} is ward_version 0.1 and its chain_id contains the reserved "::"; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID, and meta-chain references to this chain are ambiguous to parse (SPEC Appendix A)`,
+    );
   }
 
   for (const field of HASH_BODY_STRING_FIELDS) {
     const value = (entry as unknown as Record<string, string>)[field];
     if (!isWellFormedNfc(value)) {
-      return { field, rule: 'nfc-well-formed', message: `${field} is not well-formed Unicode in NFC (WARD-CANON-1 rule 3)` };
+      if (!legacy) {
+        return { field, rule: 'nfc-well-formed', message: `${field} is not well-formed Unicode in NFC (WARD-CANON-1 rule 3)` };
+      }
+      warnings.push(
+        `entry seq ${entry.seq} is ward_version 0.1 and its ${field} is not well-formed Unicode in NFC; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID (SPEC Appendix A)`,
+      );
     }
   }
 
@@ -157,8 +177,11 @@ export function verifyChain(
   // recomputed (VERIFICATION.md §3 Step 0). Runs as a full pre-pass so a
   // malformed entry can't be reached (and its garbage fields hashed or
   // linked against) by any later step, including genesis.
+  // v0.1 entries collect Appendix A warnings here instead of failing; they
+  // reach the result only if the whole walk ends INTACT.
+  const legacyWarnings: string[] = [];
   for (const entry of entries) {
-    const failure = validateEntryWellFormedness(entry);
+    const failure = validateEntryWellFormedness(entry, legacyWarnings);
     if (failure) {
       return {
         status: 'BROKEN',
@@ -191,7 +214,7 @@ export function verifyChain(
   // Steps 2-4 — walk the chain.
   const seenSources = new Set<string>();
   let prevHash = expectedGenesis;
-  const warnings: string[] = [];
+  const warnings: string[] = [...legacyWarnings];
 
   // Version monotonicity (SPEC §16.1, VERIFICATION.md §3 Step 2.4): once any
   // entry declares 0.2, a later entry MUST NOT declare 0.1.

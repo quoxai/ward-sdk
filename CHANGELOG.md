@@ -7,6 +7,13 @@ to the WARD protocol version it implements (currently v0.2).
 
 ### TRUST-LAYER: WARD-CANON-1 conformance fixes
 
+#### Changed (accepts more, v0.1 only)
+- `verifyChain` Step 0: for entries with `ward_version` "0.1" ONLY, a
+  non-NFC or not well-formed hash-body string and a `chain_id` containing
+  "::" are now warnings (verification continues, INTACT lists them) instead
+  of BROKEN SCHEMA_INVALID, as WARD SPEC Appendix A requires (finding
+  FND_01M84HWMC22NNQB885BQC3PRAV). v0.2 entries still reject.
+
 #### Changed (stricter)
 - `canonicalize` (and so `payloadHash` and `chainHashV2`) now rejects
   non-integer numbers (`NON_INTEGER`) and nesting deeper than 128

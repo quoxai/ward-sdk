@@ -432,3 +432,92 @@ describe('version monotonicity (SPEC §16.1, VERIFICATION.md §3 Step 2.4)', () 
     expect(r).toMatchObject({ status: 'BROKEN', reason: 'VERSION_DOWNGRADE' });
   });
 });
+
+// SPEC Appendix A: "v0.1 entries predate those rules and MUST NOT fail
+// SCHEMA_INVALID for a non-NFC identifier or a legacy chain_id containing
+// '::'; a verifier MUST append a warning instead". v0.2 keeps rejecting.
+// Finding FND_01M84HWMC22NNQB885BQC3PRAV.
+describe('Step 0 scoping for legacy v0.1 entries (SPEC Appendix A)', () => {
+  function legacy1(chainId: string, over: Partial<WardEntry> = {}): WardEntry {
+    const e: WardEntry = {
+      ward_version: '0.1',
+      ward_entry_id: 'legacy-e1',
+      chain_id: chainId,
+      seq: 1,
+      witnessed_at: '2026-01-01T00:00:00.000Z',
+      source_kind: 'AEE',
+      source_id: 'legacy-s1',
+      payload_hash: 'a'.repeat(64),
+      prev_chain_hash: genesisHash(chainId),
+      chain_hash: '',
+      issuer_id: ISSUER,
+      ...over,
+    };
+    e.chain_hash = legacyChainHash({
+      prevChainHash: e.prev_chain_hash,
+      chainId,
+      seq: e.seq,
+      wardEntryId: e.ward_entry_id,
+      timestamp: e.witnessed_at,
+      sourceKind: e.source_kind,
+      sourceId: e.source_id,
+      payloadHash: e.payload_hash,
+    });
+    return e;
+  }
+  const nfcWarning = (seq: number, field: string) =>
+    `entry seq ${seq} is ward_version 0.1 and its ${field} is not well-formed Unicode in NFC; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID (SPEC Appendix A)`;
+  const colonWarning = (seq: number) =>
+    `entry seq ${seq} is ward_version 0.1 and its chain_id contains the reserved "::"; accepted under the legacy hash scheme, where a v0.2 entry is SCHEMA_INVALID, and meta-chain references to this chain are ambiguous to parse (SPEC Appendix A)`;
+
+  it('a v0.1 entry with a non-NFC source_id verifies INTACT with a named warning', () => {
+    const e = legacy1(CHAIN, { source_id: 'café' });
+    const r = verifyChain(CHAIN, [e]);
+    expect(r.status).toBe('INTACT');
+    if (r.status === 'INTACT') expect(r.warnings).toEqual([nfcWarning(1, 'source_id')]);
+  });
+
+  it('the same non-NFC data declared v0.2 is SCHEMA_INVALID (nfc-well-formed)', () => {
+    const e = { ...legacy1(CHAIN, { source_id: 'café' }), ward_version: '0.2' } as WardEntry;
+    const r = verifyChain(CHAIN, [e]);
+    expect(r).toMatchObject({ status: 'BROKEN', reason: 'SCHEMA_INVALID', details: { field: 'source_id', rule: 'nfc-well-formed' } });
+  });
+
+  it('a v0.1 entry with an unpaired surrogate in ward_entry_id verifies INTACT with a named warning', () => {
+    const e = legacy1(CHAIN, { ward_entry_id: 'legacy-\ud800' });
+    const r = verifyChain(CHAIN, [e]);
+    expect(r.status).toBe('INTACT');
+    if (r.status === 'INTACT') expect(r.warnings).toEqual([nfcWarning(1, 'ward_entry_id')]);
+  });
+
+  it('a v0.1 entry whose chain_id contains "::" verifies INTACT with a named warning', () => {
+    const cid = 'ward:org/quox::env/staging';
+    const r = verifyChain(cid, [legacy1(cid)]);
+    expect(r.status).toBe('INTACT');
+    if (r.status === 'INTACT') expect(r.warnings).toEqual([colonWarning(1)]);
+  });
+
+  it('the same "::" chain_id declared v0.2 is SCHEMA_INVALID (reserved-delimiter)', () => {
+    const cid = 'ward:org/quox::env/staging';
+    const e = { ...legacy1(cid), ward_version: '0.2' } as WardEntry;
+    const r = verifyChain(cid, [e]);
+    expect(r).toMatchObject({ status: 'BROKEN', reason: 'SCHEMA_INVALID', details: { field: 'chain_id', rule: 'reserved-delimiter' } });
+  });
+
+  it('warnings keep entry order, "::" first, then each failing field in hash-body order', () => {
+    const cid = 'ward:org/quox::env/staging';
+    const e1 = legacy1(cid, { source_id: 'café', ward_entry_id: 'Zoë' });
+    const r = verifyChain(cid, [e1]);
+    expect(r.status).toBe('INTACT');
+    if (r.status === 'INTACT') {
+      expect(r.warnings).toEqual([colonWarning(1), nfcWarning(1, 'ward_entry_id'), nfcWarning(1, 'source_id')]);
+    }
+  });
+
+  it('a hard Step 0 failure later in the chain still wins over v0.1 warnings', () => {
+    const e1 = legacy1(CHAIN, { source_id: 'café' });
+    const e2 = { ...legacy1(CHAIN), seq: 2, source_kind: 'BOGUS' } as unknown as WardEntry;
+    const r = verifyChain(CHAIN, [e1, e2]);
+    expect(r).toMatchObject({ status: 'BROKEN', reason: 'SCHEMA_INVALID', details: { rule: 'enum' } });
+  });
+});
