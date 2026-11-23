@@ -156,3 +156,68 @@ describe('NFC decided on assigned code points (TRUST-LAYER-P9)', () => {
     if (r.status === 'BROKEN') expect(r.reason).toBe('CHAIN_HASH_MISMATCH');
   });
 });
+
+// One precedence in every verifier (ward CANON.md section 4; ward vectors/trust/chain nfc_undecidable_*):
+// a decided failure gives that BROKEN reason, else an undecidable string gives UNVERIFIABLE
+// NFC_UNVERIFIABLE, else the verdict. U+0436 is assigned everywhere; the hook makes it undecidable.
+describe('NFC precedence: decided failures dominate (TRUST-LAYER-P9)', () => {
+  const ZHE = 0x0436;
+  const zheUnknown = (): void => setUnassignedPredicateForTests((cp) => cp === ZHE);
+  function three(zheAt: number, badLinkAt?: number): WardEntry[] {
+    const out: WardEntry[] = [];
+    let prev = genesisHash('c1');
+    for (let seq = 1; seq <= 3; seq++) {
+      const f = {
+        ward_version: '0.2',
+        ward_entry_id: `e${seq}`,
+        chain_id: 'c1',
+        seq,
+        witnessed_at: '2026-11-23T00:00:00Z',
+        source_kind: 'EXTERNAL',
+        source_id: seq === zheAt ? `s${seq}-\u0436` : `s${seq}`,
+        payload_hash: String(seq).repeat(64),
+        prev_chain_hash: seq === badLinkAt ? 'f'.repeat(64) : prev,
+        issuer_id: 'i1',
+      };
+      const chain_hash = chainHashV2(
+        {
+          wardVersion: f.ward_version,
+          wardEntryId: f.ward_entry_id,
+          chainId: f.chain_id,
+          seq: f.seq,
+          witnessedAt: f.witnessed_at,
+          sourceKind: f.source_kind,
+          sourceId: f.source_id,
+          payloadHash: f.payload_hash,
+          prevChainHash: f.prev_chain_hash,
+          issuerId: f.issuer_id,
+        },
+        { checkNfc: false },
+      );
+      out.push({ ...f, chain_hash } as unknown as WardEntry);
+      prev = chain_hash;
+    }
+    return out;
+  }
+  const outcome = (es: WardEntry[]): unknown[] => {
+    const r = verifyChain('c1', es) as { status: string; reason?: string; details?: { seq?: number } };
+    return [r.status, r.reason, r.details?.seq];
+  };
+
+  it('(a) undecidable string, then a broken link: BROKEN CHAIN_LINK_BROKEN', () => {
+    zheUnknown();
+    expect(outcome(three(1, 3))).toEqual(['BROKEN', 'CHAIN_LINK_BROKEN', 3]);
+  });
+
+  it('(b) undecidable string, otherwise intact: UNVERIFIABLE NFC_UNVERIFIABLE', () => {
+    zheUnknown();
+    expect(outcome(three(2))).toEqual(['UNVERIFIABLE', 'NFC_UNVERIFIABLE', 2]);
+    setUnassignedPredicateForTests(undefined);
+    expect(outcome(three(2))[0]).toBe('INTACT');
+  });
+
+  it('(c) undecidable string at the head, broken link earlier: BROKEN CHAIN_LINK_BROKEN', () => {
+    zheUnknown();
+    expect(outcome(three(3, 2))).toEqual(['BROKEN', 'CHAIN_LINK_BROKEN', 2]);
+  });
+});
