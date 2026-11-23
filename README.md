@@ -190,6 +190,8 @@ could make two distinct field tuples hash identically under the old scheme.
   (used by `FileStore` and the CLI) rejects duplicate JSON member names,
   since an already-parsed JS object cannot represent one for `canonicalize`
   to catch.
+- NFC decided on Unicode 17.0 (`process.versions.unicode`); other versions refuse
+  non-Latin-1 as `NFC_UNVERIFIABLE` (`verifyChain` returns `UNVERIFIABLE`, CLI exit 2).
 
 ## Reason codes
 

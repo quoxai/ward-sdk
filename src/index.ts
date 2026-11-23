@@ -23,6 +23,7 @@ export {
   type BrokenResult,
   type PartialResult,
   type VerificationResult,
+  type UnverifiableResult,
   type ChainExport,
 } from './types.js';
 
@@ -34,10 +35,22 @@ export {
   chainHashV2,
   canonicalize,
   isWellFormedNfc,
+  wellFormedNfcDecision,
   payloadHash,
   type ChainHashInput,
   type ChainHashV2Input,
 } from './crypto.js';
+
+// NFC decided on a tested Unicode version only (TRUST-LAYER-P9)
+export {
+  NFC_TESTED_UNICODE,
+  NFC_UNVERIFIABLE,
+  LATIN1_NFD_PAIRS,
+  checkNfc,
+  nfcDecidable,
+  unicodeVersion,
+  type NfcDecision,
+} from './nfc.js';
 
 // Strict JSON parsing at untrusted-byte boundaries (SPEC §3.2 rule 5)
 export { parseStrictJson } from './strict-json.js';

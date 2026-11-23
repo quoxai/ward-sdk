@@ -9,7 +9,8 @@
  */
 
 import type { KeyObject } from 'node:crypto';
-import { chainHash as legacyChainHash, chainHashV2, genesisHash, isWellFormedNfc } from './crypto.js';
+import { chainHash as legacyChainHash, chainHashV2, genesisHash, wellFormedNfcDecision } from './crypto.js';
+import { NFC_UNVERIFIABLE } from './nfc.js';
 import { verifyTipSignature, deriveKeyId } from './sign.js';
 import {
   WARD_VERSION,
@@ -18,6 +19,7 @@ import {
   type WardEntry,
   type WardTip,
   type VerificationResult,
+  type UnverifiableResult,
 } from './types.js';
 
 const MAX_SAFE_SEQ = Number.MAX_SAFE_INTEGER; // 2^53 - 1 (SPEC §3.2 rule 4, §6.1)
@@ -59,6 +61,7 @@ const HASH_FIELDS = ['payload_hash', 'prev_chain_hash', 'chain_hash'] as const;
 function validateEntryWellFormedness(
   entry: WardEntry,
   warnings: string[],
+  undecided: string[] = [],
 ): Record<string, unknown> | null {
   for (const field of HASH_BODY_STRING_FIELDS) {
     const value = (entry as unknown as Record<string, unknown>)[field];
@@ -98,7 +101,13 @@ function validateEntryWellFormedness(
 
   for (const field of HASH_BODY_STRING_FIELDS) {
     const value = (entry as unknown as Record<string, string>)[field];
-    if (!isWellFormedNfc(value)) {
+    const decision = wellFormedNfcDecision(value);
+    if (decision === 'UNKNOWN') {
+      // Untested Unicode version (src/nfc.ts): neither accepted nor rejected.
+      if (undecided.length === 0) undecided.push(field);
+      continue;
+    }
+    if (decision === 'NOT_NFC') {
       if (!legacy) {
         return { field, rule: 'nfc-well-formed', message: `${field} is not well-formed Unicode in NFC (WARD-CANON-1 rule 3)` };
       }
@@ -156,6 +165,24 @@ export function verifyChain(
   entries: readonly WardEntry[],
   opts: VerifyOptions = {},
 ): VerificationResult {
+  // NFC is decided on a tested Unicode version only (src/nfc.ts). Elsewhere a
+  // hash-body string the Latin-1 tables cannot decide never yields INTACT: a
+  // definite failure in the walk is still BROKEN, otherwise the result is
+  // UNVERIFIABLE (NFC_UNVERIFIABLE), as the Go verifier does.
+  const undecided: Record<string, unknown>[] = [];
+  const r = walkChain(chainId, entries, opts, undecided);
+  if (undecided.length > 0 && r.status !== 'BROKEN') {
+    return { status: 'UNVERIFIABLE', chain_id: chainId, reason: NFC_UNVERIFIABLE, details: undecided[0]! };
+  }
+  return r;
+}
+
+function walkChain(
+  chainId: string,
+  entries: readonly WardEntry[],
+  opts: VerifyOptions,
+  undecided: Record<string, unknown>[],
+): Exclude<VerificationResult, UnverifiableResult> {
   const expectedGenesis = genesisHash(chainId);
 
   if (entries.length === 0) {
@@ -181,7 +208,8 @@ export function verifyChain(
   // reach the result only if the whole walk ends INTACT.
   const legacyWarnings: string[] = [];
   for (const entry of entries) {
-    const failure = validateEntryWellFormedness(entry, legacyWarnings);
+    const fieldUndecided: string[] = [];
+    const failure = validateEntryWellFormedness(entry, legacyWarnings, fieldUndecided);
     if (failure) {
       return {
         status: 'BROKEN',
@@ -189,6 +217,15 @@ export function verifyChain(
         reason: 'SCHEMA_INVALID',
         details: { seq: entry.seq, ward_entry_id: entry.ward_entry_id, ...failure },
       };
+    }
+    if (fieldUndecided.length > 0 && undecided.length === 0) {
+      const field = fieldUndecided[0]!;
+      undecided.push({
+        seq: entry.seq,
+        ward_entry_id: entry.ward_entry_id,
+        field,
+        message: `${field} is outside U+0000..U+00FF: NFC cannot be decided on this Unicode version`,
+      });
     }
   }
 
@@ -260,6 +297,7 @@ export function verifyChain(
     if (entry.ward_version === WARD_VERSION) {
       sawCurrentVersion = true;
       // "0.2" -> canonical-JSON hash body (SPEC §4.4).
+      // Step 0 already decided NFC for every hash-body string.
       computed = chainHashV2({
         wardVersion: entry.ward_version,
         wardEntryId: entry.ward_entry_id,
@@ -271,7 +309,7 @@ export function verifyChain(
         payloadHash: entry.payload_hash,
         prevChainHash: entry.prev_chain_hash,
         issuerId: entry.issuer_id,
-      });
+      }, { checkNfc: false });
     } else if (entry.ward_version === LEGACY_WARD_VERSION) {
       // Version monotonicity (SPEC §16.1, VERIFICATION.md §3 Step 2.4): a
       // v0.1 entry MUST NOT follow a v0.2 entry — the writer only downgrades

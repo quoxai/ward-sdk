@@ -129,8 +129,23 @@ export interface PartialResult {
   details?: Record<string, unknown>;
 }
 
-/** A spec-conformant ward_verification_result (VERIFICATION.md §4). */
-export type VerificationResult = IntactResult | BrokenResult | PartialResult;
+/**
+ * UNVERIFIABLE result (this SDK's own, as the Go verifier's): a hash-body
+ * string's NFC cannot be decided on the running Unicode version (src/nfc.ts)
+ * and the walk found no definite failure. Never an accept.
+ */
+export interface UnverifiableResult {
+  status: 'UNVERIFIABLE';
+  chain_id: string;
+  reason: 'NFC_UNVERIFIABLE';
+  details: Record<string, unknown>;
+}
+
+/**
+ * A ward_verification_result (VERIFICATION.md §4), plus UNVERIFIABLE on an
+ * untested Unicode version.
+ */
+export type VerificationResult = IntactResult | BrokenResult | PartialResult | UnverifiableResult;
 
 /** A portable chain export the CLI and stores read/write. */
 export interface ChainExport {

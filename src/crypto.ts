@@ -6,6 +6,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { NFC_TESTED_UNICODE, NFC_UNVERIFIABLE, checkNfc, unicodeVersion, type NfcDecision } from './nfc.js';
 
 /** SHA-256 of a UTF-8 string, lowercase hex (64 chars). SPEC §4.1, §4.2. */
 export function sha256(input: string): string {
@@ -60,12 +61,7 @@ export function chainHash(input: ChainHashInput): string {
 
 const MAX_SAFE_MAGNITUDE = Number.MAX_SAFE_INTEGER; // 2^53 - 1 (SPEC §3.2 rule 4)
 
-/**
- * True if `s` is well-formed Unicode (no unpaired surrogates) and already in
- * NFC (SPEC §3.2 rule 3). Does not throw; `canonicalize` uses this to decide
- * whether to reject.
- */
-export function isWellFormedNfc(s: string): boolean {
+function isWellFormedUtf16(s: string): boolean {
   for (let i = 0; i < s.length; i++) {
     const code = s.charCodeAt(i);
     if (code >= 0xd800 && code <= 0xdbff) {
@@ -78,7 +74,26 @@ export function isWellFormedNfc(s: string): boolean {
       return false;
     }
   }
-  return s.normalize('NFC') === s;
+  return true;
+}
+
+/**
+ * True if `s` is well-formed Unicode (no unpaired surrogates) and already in
+ * NFC (SPEC §3.2 rule 3) under the running Node's ICU. Does not throw.
+ * Machine-dependent: `canonicalize` and `verifyChain` decide through
+ * `wellFormedNfcDecision` instead, which is pinned to a tested Unicode version.
+ */
+export function isWellFormedNfc(s: string): boolean {
+  return isWellFormedUtf16(s) && s.normalize('NFC') === s;
+}
+
+/**
+ * NOT_NFC when `s` is not well-formed Unicode, else `checkNfc(s)`: decided
+ * fully on a tested Unicode version (NFC_TESTED_UNICODE), elsewhere only
+ * inside the Latin-1 tables, UNKNOWN otherwise (see src/nfc.ts).
+ */
+export function wellFormedNfcDecision(s: string): NfcDecision {
+  return isWellFormedUtf16(s) ? checkNfc(s) : 'NOT_NFC';
 }
 
 /**
@@ -99,6 +114,9 @@ function compareUtf8Bytes(a: string, b: string): number {
  *      at every nesting level.
  *   3. Strings MUST be well-formed Unicode and already in NFC; a string that
  *      is not is REJECTED (thrown), never silently repaired.
+ *      NFC is decided on Unicode 17.0 (NFC_TESTED_UNICODE); on any other
+ *      Unicode version a string outside U+0000..U+00FF that the Latin-1
+ *      tables cannot decide throws NFC_UNVERIFIABLE (src/nfc.ts).
  *   4. Integers are bounded to +/-(2^53 - 1) and serialized in exact decimal
  *      form (no leading zeros, no plus sign). Non-finite numbers throw.
  *      Non-integer numbers throw (NON_INTEGER): WARD-CANON-1 defines no
@@ -115,7 +133,36 @@ function compareUtf8Bytes(a: string, b: string): number {
  *   CANON.md section 3); the container counts, so `[]` is depth 1.
  */
 export function canonicalize(value: unknown): string {
-  return canonicalizeAt(value, 0, false);
+  return canonicalizeWith(value, false, true);
+}
+
+interface CanonCtx {
+  payload: boolean;
+  checkNfc: boolean;
+  undecided: boolean;
+}
+
+// NFC is decided through src/nfc.ts. On an untested Unicode version a string
+// the Latin-1 tables cannot decide is refused as NFC_UNVERIFIABLE (never an
+// accept, never NON_NFC); a definite failure anywhere in the value wins over
+// it, as in the Go verifier. checkNfc=false skips only the NFC rule (the
+// chain walker decided it in Step 0); well-formedness is always required.
+function canonicalizeWith(value: unknown, payload: boolean, checkNfc: boolean): string {
+  const ctx: CanonCtx = { payload, checkNfc, undecided: false };
+  const out = canonicalizeAt(value, 0, ctx);
+  if (ctx.undecided) {
+    throw new Error(
+      `canonicalize: ${NFC_UNVERIFIABLE}: a string outside U+0000..U+00FF needs Unicode ${NFC_TESTED_UNICODE.join(', ')} to decide NFC (running ${String(unicodeVersion())}); refused, not accepted`,
+    );
+  }
+  return out;
+}
+
+function nfcAccepts(s: string, ctx: CanonCtx): boolean {
+  if (!ctx.checkNfc) return isWellFormedUtf16(s);
+  const d = wellFormedNfcDecision(s);
+  if (d === 'UNKNOWN') ctx.undecided = true;
+  return d !== 'NOT_NFC';
 }
 
 /** Maximum nesting depth for WARD-CANON-1 (CANON.md section 3): `[]` is 1. */
@@ -124,7 +171,8 @@ export const WARD_CANON_MAX_DEPTH = 128;
 // `payload` mode is the documented payloadHash form (see payloadHash): finite
 // non-integers in the RFC 8785 / ES6 number form, no depth limit. Every other
 // rule is WARD-CANON-1's.
-function canonicalizeAt(value: unknown, depth: number, payload: boolean): string {
+function canonicalizeAt(value: unknown, depth: number, ctx: CanonCtx): string {
+  const payload = ctx.payload;
   if (value === undefined) {
     throw new Error('canonicalize: undefined is not serializable; omit the field instead');
   }
@@ -152,7 +200,7 @@ function canonicalizeAt(value: unknown, depth: number, payload: boolean): string
     );
   }
   if (typeof value === 'string') {
-    if (!isWellFormedNfc(value)) {
+    if (!nfcAccepts(value, ctx)) {
       throw new Error(
         `canonicalize: string is not well-formed Unicode in NFC (WARD-CANON-1 rule 3 rejects, never repairs): ${JSON.stringify(value)}`,
       );
@@ -163,20 +211,20 @@ function canonicalizeAt(value: unknown, depth: number, payload: boolean): string
     throw new Error(`canonicalize: DEPTH_EXCEEDED: nesting deeper than ${WARD_CANON_MAX_DEPTH} (CANON.md section 3)`);
   }
   if (Array.isArray(value)) {
-    return '[' + value.map((v) => canonicalizeAt(v, depth + 1, payload)).join(',') + ']';
+    return '[' + value.map((v) => canonicalizeAt(v, depth + 1, ctx)).join(',') + ']';
   }
 
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record).filter((k) => record[k] !== undefined);
   for (const k of keys) {
-    if (!isWellFormedNfc(k)) {
+    if (!nfcAccepts(k, ctx)) {
       throw new Error(
         `canonicalize: object key is not well-formed Unicode in NFC (WARD-CANON-1 rule 3): ${JSON.stringify(k)}`,
       );
     }
   }
   keys.sort(compareUtf8Bytes);
-  const pairs = keys.map((k) => JSON.stringify(k) + ':' + canonicalizeAt(record[k], depth + 1, payload));
+  const pairs = keys.map((k) => JSON.stringify(k) + ':' + canonicalizeAt(record[k], depth + 1, ctx));
   return '{' + pairs.join(',') + '}';
 }
 
@@ -198,7 +246,7 @@ function canonicalizeAt(value: unknown, depth: number, payload: boolean): string
  * exactly as before.
  */
 export function payloadHash(obj: unknown): string {
-  return sha256(canonicalizeAt(obj, 0, true));
+  return sha256(canonicalizeWith(obj, true, true));
 }
 
 /**
@@ -228,7 +276,7 @@ export interface ChainHashV2Input {
  * (`ward_entry_id`, `source_id`) can no longer produce colliding preimages,
  * because JSON string escaping makes field boundaries unambiguous.
  */
-export function chainHashV2(input: ChainHashV2Input): string {
+export function chainHashV2(input: ChainHashV2Input, options: { checkNfc?: boolean } = {}): string {
   const body = {
     chain_id: input.chainId,
     issuer_id: input.issuerId,
@@ -249,5 +297,7 @@ export function chainHashV2(input: ChainHashV2Input): string {
       throw new Error(`chainHashV2: hash body field "${field}" is ${String(value)}, required (SPEC §4.4)`);
     }
   }
-  return sha256(canonicalize(body));
+  // checkNfc: false is for a caller that has already decided NFC itself (the
+  // verifier's Step 0); the bytes never depend on it, only acceptance does.
+  return sha256(canonicalizeWith(body, false, options.checkNfc ?? true));
 }

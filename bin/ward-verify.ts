@@ -14,7 +14,7 @@
  *   { "chain_id": "...", "entries": [ ...ward entries... ], "tips": [ ... ] }
  * (chain_id may be omitted if entries[0].chain_id is present.)
  *
- * Exit codes: 0 INTACT · 1 BROKEN · 2 ERROR · 3 PARTIAL
+ * Exit codes: 0 INTACT · 1 BROKEN · 2 ERROR or UNVERIFIABLE · 3 PARTIAL
  */
 
 import { parseArgs } from 'node:util';
@@ -46,7 +46,7 @@ Options:
   --help                    Show this help
 
 Exit codes:
-  0  INTACT · 1  BROKEN · 2  ERROR · 3  PARTIAL
+  0  INTACT · 1  BROKEN · 2  ERROR or UNVERIFIABLE · 3  PARTIAL
 `,
   );
 }

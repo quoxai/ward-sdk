@@ -7,8 +7,9 @@
  *   number form, object members sorted by UTF-16 code unit, lone surrogates
  *   and non-finite numbers refused.
  * - Producer rules (`producerRules: true`, the default) additionally refuse
- *   strings and member names that are not NFC. The bytes of anything accepted
- *   are unchanged, so third-party JCS verifiers still interoperate.
+ *   strings and member names that are not NFC (decided by src/nfc.ts: fully
+ *   on a tested Unicode version, else NFC_UNVERIFIABLE outside Latin-1). The
+ *   bytes of anything accepted are unchanged, so third-party JCS verifiers still interoperate.
  *
  * Duplicate member names (I-JSON, RFC 7493 2.3) cannot exist in a parsed JS
  * object, so they are refused at the parse boundary by `parseJcsJson`.
@@ -16,11 +17,14 @@
  * Zero runtime dependencies.
  */
 
+import { NFC_TESTED_UNICODE, checkNfc, unicodeVersion } from './nfc.js';
+
 export type JcsErrorCode =
   | 'DUPLICATE_KEY'
   | 'NON_FINITE'
   | 'LONE_SURROGATE'
   | 'NON_NFC'
+  | 'NFC_UNVERIFIABLE'
   | 'UNSUPPORTED_VALUE'
   | 'PARSE_ERROR'
   | 'DEPTH_EXCEEDED';
@@ -67,8 +71,17 @@ function isWellFormedUtf16(s: string): boolean {
 
 function serializeString(s: string, producer: boolean): string {
   if (!isWellFormedUtf16(s)) throw new JcsError('LONE_SURROGATE', 'string contains an unpaired surrogate');
-  if (producer && s.normalize('NFC') !== s) {
-    throw new JcsError('NON_NFC', `string is not NFC (refused, never repaired): ${JSON.stringify(s)}`);
+  if (producer) {
+    const d = checkNfc(s);
+    if (d === 'NOT_NFC') {
+      throw new JcsError('NON_NFC', `string is not NFC (refused, never repaired): ${JSON.stringify(s)}`);
+    }
+    if (d === 'UNKNOWN') {
+      throw new JcsError(
+        'NFC_UNVERIFIABLE',
+        `NFC is decided only on Unicode ${NFC_TESTED_UNICODE.join(', ')} (running ${String(unicodeVersion())}); a string outside U+0000..U+00FF is refused: ${JSON.stringify(s)}`,
+      );
+    }
   }
   let out = '"';
   for (let i = 0; i < s.length; i++) {
