@@ -231,16 +231,15 @@ function walkChain(
   }
 
   // Step 1 — genesis: entry seq=1 links to the computed genesis hash.
+  // A first entry with seq > 1 (Step 0 proved seq is an integer >= 1) is an
+  // exported WINDOW of a chain, not a fault: every link, seq and chain hash
+  // inside it is still verified, its start is unanchored (nothing here proves
+  // what precedes it), so the best it can reach is PARTIAL (WINDOWED), as the
+  // collector reports a windowed verify. A decided failure inside the window
+  // is still BROKEN with that reason.
   const first = entries[0]!;
-  if (first.seq !== 1) {
-    return {
-      status: 'BROKEN',
-      chain_id: chainId,
-      reason: 'SEQ_INVALID',
-      details: { message: 'first entry seq is not 1', found_seq: first.seq },
-    };
-  }
-  if (first.prev_chain_hash !== expectedGenesis) {
+  const windowed = first.seq > 1;
+  if (!windowed && first.prev_chain_hash !== expectedGenesis) {
     return {
       status: 'BROKEN',
       chain_id: chainId,
@@ -251,7 +250,7 @@ function walkChain(
 
   // Steps 2-4 — walk the chain.
   const seenSources = new Set<string>();
-  let prevHash = expectedGenesis;
+  let prevHash = windowed ? first.prev_chain_hash : expectedGenesis;
   const warnings: string[] = [...legacyWarnings];
 
   // Version monotonicity (SPEC §16.1, VERIFICATION.md §3 Step 2.4): once any
@@ -260,9 +259,9 @@ function walkChain(
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]!;
-    const expectedSeq = i + 1;
+    const expectedSeq = first.seq + i;
 
-    // Step 4a — contiguous seq starting at 1, no gaps/duplicates.
+    // Step 4a — contiguous seq starting at 1 (or at a window's first seq), no gaps/duplicates.
     if (entry.seq !== expectedSeq) {
       return {
         status: 'BROKEN',
@@ -455,8 +454,16 @@ function walkChain(
   const expectedKeyId =
     opts.expectedKeyId ?? (opts.publicKey ? deriveKeyId(opts.publicKey) : undefined);
 
+  // A window can only check the tips that fall inside it; the rest are
+  // reported (tips_outside_window), never failed.
+  const tipsOutsideWindow: number[] = [];
+
   for (const tip of tips) {
     const tipEntry = entries.find((e) => e.seq === tip.tip_seq);
+    if (windowed && !tipEntry) {
+      tipsOutsideWindow.push(tip.tip_seq);
+      continue;
+    }
     if (!tipEntry) {
       return {
         status: 'PARTIAL',
@@ -537,6 +544,30 @@ function walkChain(
       chain_id: chainId,
       reason: 'SIGNATURE_REQUIRED',
       details: { message: 'requireSignatures is set but no signature was verified' },
+    };
+  }
+
+  if (windowed) {
+    return {
+      status: 'PARTIAL',
+      chain_id: chainId,
+      reason: 'WINDOWED',
+      details: {
+        message: `window seq ${first.seq}..${last.seq}: every link, seq and chain hash inside it verified; its first entry is not anchored to genesis (its prev_chain_hash is not checked against any earlier entry)`,
+        window_from: first.seq,
+        window_to: last.seq,
+        unanchored_seq: first.seq,
+        unanchored_prev_chain_hash: first.prev_chain_hash,
+        ward_version: last.ward_version,
+        entry_count: entries.length,
+        head_seq: last.seq,
+        head_chain_hash: last.chain_hash,
+        genesis_verified: false,
+        tips_verified: tipsVerified,
+        signatures_verified: signaturesVerified,
+        tips_outside_window: tipsOutsideWindow,
+        warnings,
+      },
     };
   }
 

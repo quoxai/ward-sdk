@@ -216,6 +216,7 @@ security-hardening pass.
 | `TRUNCATED_BEHIND_ANCHOR` | BROKEN | The chain head falls short of an external anchor seq |
 | `SIGNATURE_REQUIRED` | BROKEN | `requireSignatures` is set but no tip signature verified |
 | `INCOMPLETE_CHAIN` | PARTIAL | A tip references a seq beyond the available entries |
+| `WINDOWED` | PARTIAL | The entries are a window that starts after seq 1: every link, seq and chain hash inside it verified, its start is unanchored (`details.unanchored_seq`, `details.unanchored_prev_chain_hash`); tips outside the window are listed, not failed |
 
 ## Status and maturity
 

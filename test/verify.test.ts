@@ -521,3 +521,50 @@ describe('Step 0 scoping for legacy v0.1 entries (SPEC Appendix A)', () => {
     expect(r).toMatchObject({ status: 'BROKEN', reason: 'SCHEMA_INVALID', details: { rule: 'enum' } });
   });
 });
+
+describe('exported window (first seq > 1)', () => {
+  function build5(): WardEntry[] {
+    const entries: WardEntry[] = [];
+    for (let i = 1; i <= 5; i++) {
+      entries.push(appendEntry(entries, { chainId: CHAIN, issuerId: ISSUER, sourceKind: 'AEE', sourceId: `w${i}`, payloadHash: String(i).repeat(64) }));
+    }
+    return entries;
+  }
+
+  it('a valid window is PARTIAL WINDOWED naming its unanchored start, never BROKEN', () => {
+    const all = build5();
+    const r = verifyChain(CHAIN, all.slice(2));
+    expect(r).toMatchObject({ status: 'PARTIAL', reason: 'WINDOWED' });
+    if (r.status === 'PARTIAL') {
+      expect(r.details).toMatchObject({
+        window_from: 3,
+        window_to: 5,
+        unanchored_seq: 3,
+        unanchored_prev_chain_hash: all[1]!.chain_hash,
+        head_chain_hash: all[4]!.chain_hash,
+        genesis_verified: false,
+      });
+    }
+  });
+
+  it('a tamper inside a window is still BROKEN with that reason', () => {
+    const w = clone(build5().slice(2));
+    w[1]!.payload_hash = '0'.repeat(64);
+    expect(verifyChain(CHAIN, w)).toMatchObject({ status: 'BROKEN', reason: 'CHAIN_HASH_MISMATCH', details: { seq: 4 } });
+  });
+
+  it('a gap inside a window is BROKEN SEQ_INVALID', () => {
+    const w = clone(build5().slice(2));
+    w.splice(1, 1);
+    expect(verifyChain(CHAIN, w)).toMatchObject({ status: 'BROKEN', reason: 'SEQ_INVALID', details: { expected_seq: 4, found_seq: 5 } });
+  });
+
+  it('verifies in-window tips and lists the others without failing', () => {
+    const all = build5();
+    const kp = generateKeypair();
+    const tip = (seq: number) =>
+      computeTip(CHAIN, all, seq, { tipId: `t${seq}`, keyId: kp.keyId, sig: signTipHash(all[seq - 1]!.chain_hash, kp.privateKey) });
+    const r = verifyChain(CHAIN, all.slice(2), { tips: [tip(2), tip(4)], publicKey: kp.publicKey });
+    expect(r).toMatchObject({ status: 'PARTIAL', reason: 'WINDOWED', details: { tips_verified: 1, signatures_verified: 1, tips_outside_window: [2] } });
+  });
+});
