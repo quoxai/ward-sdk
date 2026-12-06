@@ -187,15 +187,16 @@ export function keysetSignedBytes(doc: Record<string, unknown>): Buffer {
 }
 
 export interface VerifyKeysetOptions {
-  /** Root keys pinned out of band. At least one must have signed the set. */
+  /** Root keys pinned out of band. Every one must have signed the set; signatures by unpinned keys are ignored. */
   pinnedRoots: PinnedKey[];
   /** Highest seq this verifier has accepted before; a lower seq is a rollback. */
   lastSeenSeq?: number | null;
 }
 
 /**
- * Verify a key set: structure, a set signature by a pinned root (the root
- * must re-derive to its key_id), and seq monotonicity. Throws KeysetError.
+ * Verify a key set: structure, a valid set signature by EVERY pinned root
+ * (each root must re-derive to its key_id; signatures by keys that are not
+ * pinned are ignored), and seq monotonicity. Throws KeysetError.
  */
 export function verifyKeyset(doc: unknown, opts: VerifyKeysetOptions): Keyset {
   const ks = parseKeyset(doc);
@@ -205,15 +206,16 @@ export function verifyKeyset(doc: unknown, opts: VerifyKeysetOptions): Keyset {
   } catch (e) {
     throw new KeysetError('KEYSET_INVALID', `not canonicalisable: ${(e as Error).message}`);
   }
-  const ok = ks.set_signatures.some((s) =>
-    opts.pinnedRoots.some((root) => {
-      if (root.alg !== 'Ed25519' || root.key_id !== s.key_id) return false;
-      const raw = decodeBase64Url(root.public_key);
-      if (!raw || raw.length !== 32 || keyIdFromRawPublicKey(raw) !== root.key_id) return false;
-      return verifyEd25519(raw, bytes, s.sig);
-    }),
-  );
-  if (!ok) throw new KeysetError('KEYSET_SIGNATURE_INVALID', 'no set signature verifies against a pinned root');
+  const roots = Array.isArray(opts.pinnedRoots) ? opts.pinnedRoots : [];
+  if (roots.length === 0) throw new KeysetError('KEYSET_SIGNATURE_INVALID', 'no set signature verifies against a pinned root');
+  // EVERY pinned root must have a valid set signature (KEYSET.md: a rotation set is signed by the old
+  // root AND the new root). Signatures by keys that are not pinned are ignored.
+  for (const root of roots) {
+    const raw = root && root.alg === 'Ed25519' ? decodeBase64Url(root.public_key) : null;
+    const key = raw && raw.length === 32 && keyIdFromRawPublicKey(raw) === root.key_id ? raw : null;
+    const signed = key !== null && ks.set_signatures.some((s) => s.key_id === root.key_id && verifyEd25519(key, bytes, s.sig));
+    if (!signed) throw new KeysetError('KEYSET_SIGNATURE_INVALID', `pinned root ${String(root?.key_id)} has no valid set signature`);
+  }
   if (opts.lastSeenSeq != null && ks.seq < opts.lastSeenSeq) {
     throw new KeysetError('KEYSET_ROLLBACK', `seq ${ks.seq} is lower than last seen ${opts.lastSeenSeq}`);
   }
